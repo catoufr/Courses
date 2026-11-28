@@ -2,7 +2,7 @@
 /* Appli Courses — V1 (local, hors ligne). La synchronisation viendra se brancher dans save(). */
 
 const KEY = 'courses.v1';
-const APP_VERSION = '4.1';
+const APP_VERSION = '4.2';
 const DEFAULT_CATS = ['Fruits et légumes', 'Boucherie / volaille', 'Poissonnerie', 'Charcuterie / traiteur', 'Crèmerie / frais',
   'Boulangerie / viennoiserie', 'Épicerie salée', 'Épicerie sucrée', 'Surgelés', 'Boissons sans alcool', 'Alcools', 'Bébé / enfant',
   'Hygiène / beauté', 'Entretien / ménage', 'Maison / bazar', 'Bricolage / outillage', 'Textile', 'Animaux', 'Autre'];
@@ -362,6 +362,100 @@ function syncCardHtml() {
     <div class="row"><button class="sec danger" data-act="syncLeave">Quitter le foyer</button></div></div>`;
 }
 
+
+/* ---------- Sauvegarde sur Google Drive (depuis un seul téléphone) ---------- */
+// Accès limité aux fichiers créés par l'appli (portée drive.file). Les images ne sont envoyées que depuis ce téléphone ;
+// les autres téléphones voient 📎 mais n'ouvrent pas l'image. Seul le propriétaire du Drive l'ouvre.
+const GOOGLE_CLIENT_ID = 'COLLER_ICI_ID_CLIENT.apps.googleusercontent.com';
+const DRIVE_KEY = 'courses.drive', DRIVE_FOLDER = 'Courses - sauvegarde';
+const driveCfg = () => { try { return JSON.parse(localStorage.getItem(DRIVE_KEY)) || {}; } catch (e) { return {}; } };
+const driveSave = c => { try { localStorage.setItem(DRIVE_KEY, JSON.stringify(c)); } catch (e) { /* plein */ } };
+const driveReady = () => /^\d+-[\w-]+\.apps\.googleusercontent\.com$/.test(GOOGLE_CLIENT_ID);
+let gTok = { token: '', exp: 0 };
+function loadGis() {
+  if (globalThis.google && globalThis.google.accounts && globalThis.google.accounts.oauth2) return Promise.resolve();
+  return new Promise((res, rej) => {
+    const sc = document.createElement('script'); sc.src = 'https://accounts.google.com/gsi/client'; sc.async = true;
+    sc.onload = () => res(); sc.onerror = () => rej(new Error('connexion à Google impossible')); document.head.appendChild(sc);
+  });
+}
+async function driveToken() {
+  if (gTok.token && Date.now() < gTok.exp) return gTok.token;
+  await loadGis();
+  return new Promise((res, rej) => {
+    const tc = globalThis.google.accounts.oauth2.initTokenClient({
+      client_id: GOOGLE_CLIENT_ID, scope: 'https://www.googleapis.com/auth/drive.file',
+      callback: r => { if (r.error) rej(new Error(r.error)); else { gTok = { token: r.access_token, exp: Date.now() + ((r.expires_in || 3600) - 60) * 1000 }; res(gTok.token); } },
+      error_callback: e => rej(new Error((e && e.type) || 'autorisation annulée')),
+    });
+    tc.requestAccessToken({ prompt: '' });
+  });
+}
+async function gfetch(url, opt = {}) {
+  const tok = await driveToken();
+  const r = await fetch(url, { ...opt, headers: { ...(opt.headers || {}), Authorization: 'Bearer ' + tok } });
+  if (!r.ok) { let m = r.status; try { const j = await r.json(); m = (j.error && j.error.message) || m; } catch (e) { /* rien */ } throw new Error('Drive : ' + m); }
+  return r.json();
+}
+async function driveFolder(cfg) {
+  if (cfg.folderId) { try { const f = await gfetch('https://www.googleapis.com/drive/v3/files/' + cfg.folderId + '?fields=id,trashed'); if (!f.trashed) return cfg.folderId; } catch (e) { /* recréé ci-dessous */ } }
+  const q = encodeURIComponent("mimeType='application/vnd.google-apps.folder' and name='" + DRIVE_FOLDER + "' and trashed=false");
+  const l = await gfetch('https://www.googleapis.com/drive/v3/files?fields=files(id)&q=' + q);
+  if (l.files && l.files.length) return l.files[0].id;
+  const f = await gfetch('https://www.googleapis.com/drive/v3/files?fields=id', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: DRIVE_FOLDER, mimeType: 'application/vnd.google-apps.folder' }) });
+  return f.id;
+}
+// Envoie (ou met à jour si fileId) un fichier dans le dossier : multipart metadata + contenu.
+async function driveUpload(folder, name, blob, fileId) {
+  const b = 'courses' + Math.random().toString(36).slice(2);
+  const meta = JSON.stringify(fileId ? { name } : { name, parents: [folder] });
+  const body = new Blob([`--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${b}\r\nContent-Type: ${blob.type || 'application/octet-stream'}\r\n\r\n`, blob, `\r\n--${b}--`]);
+  const url = 'https://www.googleapis.com/upload/drive/v3/files' + (fileId ? '/' + fileId : '') + '?uploadType=multipart&fields=id';
+  return gfetch(url, { method: fileId ? 'PATCH' : 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + b }, body });
+}
+const safeName = x => String(x).replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
+const extOf = b => b.type === 'application/pdf' ? 'pdf' : b.type === 'image/png' ? 'png' : 'jpg';
+function driveMsg(m) { const el = $('#driveState'); if (el) el.textContent = m; }
+let driveBusy = false;
+async function driveBackup(all) {
+  if (driveBusy) return; driveBusy = true;
+  const cfg = driveCfg();
+  try {
+    driveMsg('Connexion à Google…');
+    cfg.folderId = await driveFolder(cfg); driveSave(cfg);
+    // 1. données (catalogue, listes, historique, tickets) : un fichier par jour
+    driveMsg('Envoi des données…');
+    const day = today(); cfg.dataFiles = cfg.dataFiles || {};
+    const data = new Blob([JSON.stringify(S)], { type: 'application/json' });
+    const r = await driveUpload(cfg.folderId, 'courses-donnees-' + day + '.json', data, cfg.dataFiles[day]);
+    cfg.dataFiles[day] = r.id; driveSave(cfg);
+    // 2. images des tickets présentes sur ce téléphone
+    let sent = 0, missing = 0;
+    const todo = S.tickets.filter(t => t.hasImg && (all || !t.driveId));
+    for (let k = 0; k < todo.length; k++) {
+      const t = todo[k]; driveMsg(`Images : ${k + 1} / ${todo.length}…`);
+      const blob = await imgs.get(t.id); if (!blob) { missing++; continue; }
+      const f = await driveUpload(cfg.folderId, safeName(`${t.date} ${t.store} ${fmt(t.total)}€ ${t.id}`) + '.' + extOf(blob), blob);
+      t.driveId = f.id; sent++; save();
+    }
+    cfg.last = Date.now(); driveSave(cfg);
+    const m = `Sauvegarde terminée : données + ${sent} image${sent > 1 ? 's' : ''} envoyée${sent > 1 ? 's' : ''}` + (missing ? `, ${missing} absente${missing > 1 ? 's' : ''} de ce téléphone` : '') + '.';
+    driveMsg(m); toast('Sauvegarde Drive terminée'); render(); driveMsg(m);
+  } catch (e) { driveMsg('Échec : ' + ((e && e.message) || e)); toast('Sauvegarde Drive : échec'); }
+  finally { driveBusy = false; }
+}
+function driveCardHtml() {
+  const c = driveCfg();
+  const last = c.last ? 'Dernière sauvegarde : ' + new Date(c.last).toLocaleString('fr-FR') : 'Aucune sauvegarde pour le moment.';
+  const n = S.tickets.filter(t => t.hasImg && !t.driveId).length;
+  return `<div class="card"><h2>Sauvegarde sur Drive</h2>
+    <p>Envoie dans un dossier « ${DRIVE_FOLDER} » de ton Drive une copie des données (catalogue, listes, historique, tickets) et des images de tickets enregistrées sur ce téléphone. Les autres téléphones ne reçoivent pas les images.</p>
+    ${driveReady() ? '' : '<p class="err">Connexion Google pas encore configurée dans l\'appli.</p>'}
+    <p id="driveState" class="hint">${esc(last)}${n ? ' · ' + n + ' image' + (n > 1 ? 's' : '') + ' à envoyer' : ''}</p>
+    <div class="row"><button class="pri" data-act="driveBackup">Sauvegarder sur Drive</button>${c.folderId ? `<a class="sec btn" href="https://drive.google.com/drive/folders/${esc(c.folderId)}" target="_blank" rel="noopener">Ouvrir le dossier</a>` : ''}</div>
+    ${S.tickets.some(t => t.driveId) ? '<div class="row"><button class="sec" data-act="driveAll">Tout renvoyer</button></div>' : ''}</div>`;
+}
+
 /* ---------- Tickets de caisse : outils ---------- */
 const num = v => { if (v == null || v === '') return 0; const n = parseFloat(String(v).replace(',', '.').replace(/[^\d.\-]/g, '')); return isFinite(n) ? n : 0; };
 const r2 = n => Math.round(n * 100) / 100;
@@ -679,7 +773,7 @@ function viewWarranty() {
 function viewTickets() {
   if (imp.review) return viewReview();
   const tl = S.tickets.slice().sort((a, b) => b.date.localeCompare(a.date)).map(t =>
-    `<div class="item"><div class="txt" data-act="tkOpen" data-id="${t.id}"><b>${esc(t.store)} · ${esc(frDate(t.date))}</b><span>${t.lines.length} article${t.lines.length > 1 ? 's' : ''} · ${fmt(t.total)} €${t.lines.some(l => l.warranty) ? ' · 🛡 ' + t.lines.filter(l => l.warranty).length : ''}${t.hasImg ? ' · 📎' : ''}</span></div>
+    `<div class="item"><div class="txt" data-act="tkOpen" data-id="${t.id}"><b>${esc(t.store)} · ${esc(frDate(t.date))}</b><span>${t.lines.length} article${t.lines.length > 1 ? 's' : ''} · ${fmt(t.total)} €${t.lines.some(l => l.warranty) ? ' · 🛡 ' + t.lines.filter(l => l.warranty).length : ''}${t.hasImg ? ' · 📎' + (t.driveId ? '☁' : '') : ''}</span></div>
      <button class="ic sm" data-act="tkDel" data-id="${t.id}" aria-label="Supprimer le ticket">✕</button></div>`).join('')
     || '<p class="empty">Aucun ticket importé.</p>';
   return `<div class="card"><h2>Ticket de caisse</h2>
@@ -792,6 +886,7 @@ function viewData() {
       ${catsOpen ? `<p>Communes à tous les magasins. L'ordre ici est l'ordre d'affichage. L'IA classe les produits dans cette liste : après un changement, recopie la consigne.</p>${cats}
       <div class="row"><button class="sec" data-act="catAdd">＋ Ajouter une catégorie</button></div>` : ''}</div>
     ${syncCardHtml()}
+    ${driveCardHtml()}
     <div class="card"><h2>Zone sensible</h2><div class="row"><button class="sec danger" data-act="reset">Tout effacer</button></div></div>
     <p class="empty">${S.products.length} produits · ${S.history.length} achats archivés<br>Version de l'appli : v${APP_VERSION}</p>`;
 }
@@ -821,6 +916,8 @@ const ACT = {
     S.currentList = S.lists[0].id; save();
     if (await syncStart(code, be)) { toast('Foyer rejoint'); tab = 'lists'; render(); } else { toast('Échec : ' + sync.msg); render(); }
   },
+  driveBackup() { if (!driveReady()) { toast('Connexion Google à configurer'); return; } driveBackup(false); },
+  driveAll() { if (!driveReady()) return; if (confirm('Renvoyer toutes les images vers le Drive, même celles déjà envoyées ?')) driveBackup(true); },
   async syncCopy() { toast((await copyText(showCode(sync.code))) ? 'Code copié' : 'Copie impossible'); },
   syncRetry() { sync.shadow = {}; sync.first = {}; if (sync.be && sync.ready) { syncPush(); toast('Envoi complet lancé'); } else { const c = sync.code; sync.code = ''; syncStart(c).then(() => render()); } },
   syncLeave() { if (!confirm('Quitter le foyer ? Les données restent sur cet appareil mais ne sont plus partagées.')) return; syncReset(); render(); },
@@ -995,7 +1092,12 @@ const ACT = {
       <div class="row"><button class="pri" data-act="close">Fermer</button></div>`);
   },
   async tkView(id, t, print) {
-    const blob = await imgs.get(id); if (!blob) { toast("Image absente de cet appareil"); return; }
+    const blob = await imgs.get(id);
+    if (!blob) {
+      const tk = S.tickets.find(x => x.id === id), c = driveCfg();
+      if (tk && tk.driveId && c.folderId) { if (!window.open('https://drive.google.com/file/d/' + tk.driveId + '/view', '_blank')) location.href = 'https://drive.google.com/file/d/' + tk.driveId + '/view'; return; }
+      toast("Image non disponible sur ce téléphone"); return;
+    }
     const url = URL.createObjectURL(blob);
     if (print && blob.type !== 'application/pdf') {
       const w = window.open('', '_blank'); if (!w) { toast('Autorise les fenêtres pour imprimer'); return; }

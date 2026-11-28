@@ -136,3 +136,5 @@ header{display:flex;align-items:center;justify-content:space-between}
 .dot.ok{background:#5ad18a}.dot.sending,.dot.connecting{background:#f0b429}.dot.error{background:#e5484d}
 .code{font-size:1.3rem;letter-spacing:.08em}
 .dot[hidden]{display:none}
+
+a.btn{display:flex;align-items:center;justify-content:center;text-decoration:none;text-align:center}

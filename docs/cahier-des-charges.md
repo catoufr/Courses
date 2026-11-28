@@ -1,6 +1,6 @@
 # Appli Courses — Cahier des charges
 
-Version 0.7 — 28/11/2026
+Version 0.8 — 28/11/2026
 
 ## 1. Objectif
 
@@ -48,10 +48,10 @@ Usage personnel et familial, gratuit, sans compte obligatoire.
 - Foyer = ensemble de données partagé, rejoint avec un code (sans compte). Firebase Firestore, offre gratuite, cache hors ligne.
 - Un document par élément, dernier écrit gagnant ; export/import JSON conservé comme sauvegarde.
 
-### Garanties (v3.6 ; stockage Drive à venir)
+### Garanties (v3.6) et Drive (v4.2)
 - Chaque ligne de ticket peut être marquée « sous garantie » (durée en mois, 24 par défaut), à l'import ou après coup.
 - Section « Garanties » : liste des équipements avec date de fin, statut, ticket associé à ouvrir et imprimer.
-- L'image du ticket est conservée ; destination finale : un dossier Drive partagé (sauvegarde), l'appareil servant de cache.
+- L'image du ticket est conservée sur le téléphone qui l'a ajoutée (pas de partage d'images, pour ne pas alourdir les autres téléphones) et sauvegardée sur le Drive du propriétaire ; seul lui l'ouvre depuis le Drive. Les autres téléphones voient seulement qu'une image existe.
 
 ### Affichage et import multiple (livré en v3.1)
 - Listes et catalogue groupés par catégorie, repliés au chargement, avec « Tout développer » ; l'état reste jusqu'au rechargement.
