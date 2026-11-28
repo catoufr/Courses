@@ -1,6 +1,6 @@
 # Appli Courses — Cahier des charges
 
-Version 0.6 — 28/11/2026
+Version 0.7 — 28/11/2026
 
 ## 1. Objectif
 
@@ -43,6 +43,10 @@ Usage personnel et familial, gratuit, sans compte obligatoire.
 - Rejoindre le foyer par un code ou un lien, sans création de compte.
 - Fonctionnement hors ligne : les modifications faites sans réseau se synchronisent au retour de la connexion.
 - Export/import JSON conservé comme sauvegarde.
+
+### Partage du foyer (livré en v4.0)
+- Foyer = ensemble de données partagé, rejoint avec un code (sans compte). Firebase Firestore, offre gratuite, cache hors ligne.
+- Un document par élément, dernier écrit gagnant ; export/import JSON conservé comme sauvegarde.
 
 ### Garanties (v3.6 ; stockage Drive à venir)
 - Chaque ligne de ticket peut être marquée « sous garantie » (durée en mois, 24 par défaut), à l'import ou après coup.

@@ -131,3 +131,8 @@ header{display:flex;align-items:center;justify-content:space-between}
 .wcard.exp{opacity:.75}
 .rgrid .wr label{display:flex;flex-direction:row;align-items:center;gap:6px;white-space:nowrap}
 .rgrid .wr .wm input{width:4.5em}
+
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-left:auto;margin-right:8px;background:#999;vertical-align:middle}
+.dot.ok{background:#5ad18a}.dot.sending,.dot.connecting{background:#f0b429}.dot.error{background:#e5484d}
+.code{font-size:1.3rem;letter-spacing:.08em}
+.dot[hidden]{display:none}

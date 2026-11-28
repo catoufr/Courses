@@ -2,7 +2,7 @@
 /* Appli Courses — V1 (local, hors ligne). La synchronisation viendra se brancher dans save(). */
 
 const KEY = 'courses.v1';
-const APP_VERSION = '3.6';
+const APP_VERSION = '4.0';
 const DEFAULT_CATS = ['Fruits et légumes', 'Boucherie / volaille', 'Poissonnerie', 'Charcuterie / traiteur', 'Crèmerie / frais',
   'Boulangerie / viennoiserie', 'Épicerie salée', 'Épicerie sucrée', 'Surgelés', 'Boissons sans alcool', 'Alcools', 'Bébé / enfant',
   'Hygiène / beauté', 'Entretien / ménage', 'Maison / bazar', 'Bricolage / outillage', 'Textile', 'Animaux', 'Autre'];
@@ -105,6 +105,7 @@ let stEdit = null;
 function save() {
   S.updatedAt = Date.now();
   try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Stockage plein : exporte tes données'); }
+  if (typeof sync !== 'undefined' && sync.be) syncSoon();
 }
 
 const curList = () => S.lists.find(l => l.id === S.currentList) || S.lists[0];
@@ -174,6 +175,190 @@ function warranties() {
   const out = [];
   S.tickets.forEach(t => t.lines.forEach((l, i) => { if (l.warranty) { const p = prodById(l.productId); out.push({ t, i, l, name: p ? p.name : l.label, end: warrantyEnd(t, l.warranty) }); } }));
   return out.sort((a, b) => a.end.localeCompare(b.end));
+}
+
+
+/* ---------- Partage du foyer en temps réel (Firebase) ---------- */
+const FIREBASE_CONFIG = {
+  apiKey: 'AIzaSyA-V8e2v-XDBg4o9c9CsXBeK7avb5wFYig',
+  authDomain: 'courses-famille-941f1.firebaseapp.com',
+  projectId: 'courses-famille-941f1',
+  storageBucket: 'courses-famille-941f1.firebasestorage.app',
+  messagingSenderId: '989100293495',
+  appId: '1:989100293495:web:4b8f692d4e340e1ebbf572',
+};
+const SYNC_KEY = 'courses.sync';
+const SYNC_COLS = ['stores', 'products', 'lists', 'items', 'tickets', 'history', 'labels', 'meta'];
+// Principe : chaque élément (article, produit, ticket…) est un document du foyer. À chaque sauvegarde locale, on envoie
+// seulement ce qui a changé ; les changements des autres arrivent en direct. En cas de modification simultanée du même élément, le dernier gagne.
+const canon = o => o === undefined ? 'null' : Array.isArray(o) ? '[' + o.map(canon).join(',') + ']'
+  : o && typeof o === 'object' ? '{' + Object.keys(o).sort().filter(k => o[k] !== undefined).map(k => JSON.stringify(k) + ':' + canon(o[k])).join(',') + '}' : JSON.stringify(o);
+function hash53(str) {
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < str.length; i++) { const ch = str.charCodeAt(i); h1 = Math.imul(h1 ^ ch, 2654435761); h2 = Math.imul(h2 ^ ch, 1597334677); }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}
+const dh = o => hash53(canon(o));
+const strip = o => JSON.parse(JSON.stringify(o));
+const labelId = (st, lb) => 'l' + hash53(st + '|' + lb);
+let sync = { code: '', status: 'off', msg: '', be: null, ready: false, shadow: {}, timer: null, first: {}, pending: 0 };
+
+function ensureIds() {
+  [S.stores, S.products, S.history, S.tickets].forEach(a => a.forEach(x => { if (!x.id) x.id = uid(); }));
+  S.lists.forEach(l => l.items.forEach(i => { if (!i.id) i.id = uid(); }));
+}
+function toDocs() {
+  const d = {}; SYNC_COLS.forEach(c => { d[c] = {}; });
+  S.stores.forEach(x => { d.stores[x.id] = strip(x); });
+  S.products.forEach(x => { d.products[x.id] = strip(x); });
+  S.lists.forEach(l => {
+    if (!l._ph) d.lists[l.id] = { id: l.id, name: l.name, storeId: l.storeId || null, createdAt: l.createdAt || 0 };
+    l.items.forEach(i => { d.items[i.id] = strip({ ...i, listId: l.id }); });
+  });
+  S.tickets.forEach(x => { d.tickets[x.id] = strip(x); });
+  S.history.forEach(x => { d.history[x.id] = strip(x); });
+  Object.keys(S.labelMap || {}).forEach(st => Object.keys(S.labelMap[st]).forEach(lb => { if (st && lb) d.labels[labelId(st, lb)] = { s: st, l: lb, p: S.labelMap[st][lb] }; }));
+  d.meta.config = { categories: S.categories.slice() };
+  return d;
+}
+const putById = (arr, id, obj) => { const k = arr.findIndex(x => x.id === id); if (k < 0) arr.push(obj); else arr[k] = obj; };
+function applyDoc(col, id, data) {
+  if (col === 'stores') putById(S.stores, id, data);
+  else if (col === 'products') putById(S.products, id, data);
+  else if (col === 'tickets') putById(S.tickets, id, data);
+  else if (col === 'history') putById(S.history, id, data);
+  else if (col === 'lists') {
+    const l = S.lists.find(x => x.id === id);
+    if (l) { l.name = data.name; l.storeId = data.storeId || null; l.createdAt = data.createdAt || l.createdAt; delete l._ph; }
+    else S.lists.push({ id, name: data.name, storeId: data.storeId || null, createdAt: data.createdAt || 0, items: [] });
+  } else if (col === 'items') {
+    let l = S.lists.find(x => x.id === data.listId);
+    if (!l) { l = { id: data.listId, name: 'Liste', storeId: null, createdAt: 0, items: [], _ph: true }; S.lists.push(l); }
+    const it = { ...data }; delete it.listId; putById(l.items, id, it);
+  } else if (col === 'labels') { (S.labelMap[data.s] = S.labelMap[data.s] || {})[data.l] = data.p; }
+  else if (col === 'meta') { if (Array.isArray(data.categories) && data.categories.length) S.categories = data.categories; }
+}
+function removeLocal(col, id) {
+  const not = a => a.filter(x => x.id !== id);
+  if (col === 'stores') S.stores = not(S.stores);
+  else if (col === 'products') S.products = not(S.products);
+  else if (col === 'tickets') S.tickets = not(S.tickets);
+  else if (col === 'history') S.history = not(S.history);
+  else if (col === 'items') S.lists.forEach(l => { l.items = not(l.items); });
+  else if (col === 'lists') {
+    S.lists = not(S.lists);
+    if (!S.lists.length) { const f = fresh(); S.lists = f.lists; }
+    if (!S.lists.some(l => l.id === S.currentList)) S.currentList = S.lists[0].id;
+  } else if (col === 'labels') Object.keys(S.labelMap).forEach(st => Object.keys(S.labelMap[st]).forEach(lb => { if (labelId(st, lb) === id) delete S.labelMap[st][lb]; }));
+}
+
+function syncCfg() { try { return JSON.parse(localStorage.getItem(SYNC_KEY)) || null; } catch (e) { return null; } }
+function syncPersist() { try { localStorage.setItem(SYNC_KEY, JSON.stringify({ code: sync.code, shadow: sync.shadow })); } catch (e) { /* stockage plein */ } }
+const STATUS_TXT = { off: '', connecting: 'Connexion…', sending: 'Envoi en cours…', ok: 'Synchronisé', error: 'Problème' };
+function setStatus(st, msg) {
+  sync.status = st; sync.msg = msg || '';
+  const dot = $('#syncDot'); if (dot) { dot.hidden = st === 'off'; dot.className = 'dot ' + st; dot.title = STATUS_TXT[st] + (msg ? ' : ' + msg : ''); }
+  const el = $('#syncState'); if (el) el.textContent = STATUS_TXT[st] + (msg ? ' : ' + msg : '');
+}
+function syncSoon() { clearTimeout(sync.timer); sync.timer = setTimeout(syncPush, 300); }
+function syncPush() {
+  if (!sync.be || !sync.ready) return;
+  ensureIds();
+  const cur = toDocs(), ops = [];
+  SYNC_COLS.forEach(c => {
+    const sh = sync.shadow[c] = sync.shadow[c] || {};
+    Object.keys(cur[c]).forEach(id => { const h = dh(cur[c][id]); if (sh[id] !== h) { ops.push({ col: c, id, data: cur[c][id] }); sh[id] = h; } });
+    Object.keys(sh).forEach(id => { if (!(id in cur[c])) { ops.push({ col: c, id, data: null }); delete sh[id]; } });
+  });
+  if (!ops.length) return;
+  syncPersist(); setStatus('sending'); sync.pending++;
+  sync.be.write(ops).then(() => { sync.pending--; if (!sync.pending) setStatus('ok'); })
+    .catch(e => { sync.pending--; setStatus('error', 'envoi refusé (' + ((e && (e.code || e.message)) || '?') + ')'); });
+}
+let renderLater = false;
+function renderSoon() {
+  const a = document.activeElement;
+  if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && !a.hidden) { renderLater = true; return; }
+  render();
+}
+document.addEventListener('focusout', () => { if (renderLater) setTimeout(() => { const a = document.activeElement; if (renderLater && !(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) { renderLater = false; render(); } }, 150); });
+function syncApply(col, changes, ids, fromCache) {
+  const sh = sync.shadow[col] = sync.shadow[col] || {}; let changed = false;
+  changes.forEach(ch => {
+    if (ch.type === 'removed') { if (ch.id in sh) { delete sh[ch.id]; removeLocal(col, ch.id); changed = true; } }
+    else { const h = dh(ch.data); if (sh[ch.id] === h) return; sh[ch.id] = h; applyDoc(col, ch.id, ch.data); changed = true; }
+  });
+  // Premier état fiable du serveur : ce que le foyer n'a plus (supprimé pendant que cet appareil était hors ligne) est retiré ici aussi.
+  if (!fromCache && !sync.first[col]) {
+    sync.first[col] = true; const present = new Set(ids);
+    Object.keys(sh).forEach(id => { if (!present.has(id)) { delete sh[id]; removeLocal(col, id); changed = true; } });
+  }
+  if (changed) { save(); syncPersist(); renderSoon(); }
+}
+function genCode() { const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; let c = ''; for (let i = 0; i < 10; i++) c += A[Math.floor(Math.random() * A.length)]; return c; }
+const cleanCode = v => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const showCode = c => c ? c.slice(0, 5) + '-' + c.slice(5) : '';
+const makeBackend = code => (globalThis.__fakeBackend ? globalThis.__fakeBackend(code) : firebaseBackend(code));
+let fbCache = null;
+async function fbLoad() {
+  if (fbCache) return fbCache;
+  const B = 'https://www.gstatic.com/firebasejs/10.14.1/';
+  const [appM, authM, fs] = await Promise.all([import(B + 'firebase-app.js'), import(B + 'firebase-auth.js'), import(B + 'firebase-firestore.js')]);
+  const app = appM.initializeApp(FIREBASE_CONFIG);
+  const auth = authM.getAuth(app);
+  const db = fs.initializeFirestore(app, { localCache: fs.persistentLocalCache({ tabManager: fs.persistentMultipleTabManager() }) });
+  if (!auth.currentUser) await authM.signInAnonymously(auth);
+  return (fbCache = { fs, db });
+}
+function firebaseBackend(code) {
+  let F = null; const unsubs = [];
+  const colRef = c => F.fs.collection(F.db, 'foyers', code, c);
+  return {
+    async init() { F = await fbLoad(); },
+    async fetchAll() {
+      const out = {};
+      for (const c of SYNC_COLS) { const snap = await F.fs.getDocsFromServer(colRef(c)); out[c] = {}; snap.forEach(d => { out[c][d.id] = d.data(); }); }
+      return out;
+    },
+    listen(cb, onErr) {
+      SYNC_COLS.forEach(c => unsubs.push(F.fs.onSnapshot(colRef(c), snap => {
+        cb(c, snap.docChanges().map(ch => ({ type: ch.type, id: ch.doc.id, data: ch.doc.data() })), snap.docs.map(d => d.id), snap.metadata.fromCache);
+      }, onErr)));
+    },
+    async write(ops) {
+      for (let i = 0; i < ops.length; i += 400) {
+        const b = F.fs.writeBatch(F.db);
+        ops.slice(i, i + 400).forEach(o => { const ref = F.fs.doc(F.db, 'foyers', code, o.col, o.id); if (o.data) b.set(ref, o.data); else b.delete(ref); });
+        await b.commit();
+      }
+    },
+    stop() { unsubs.splice(0).forEach(u => u()); },
+  };
+}
+async function syncStart(code, be) {
+  sync.code = code; sync.ready = false; sync.first = {}; setStatus('connecting');
+  try {
+    sync.be = be || makeBackend(code); if (!be) await sync.be.init();
+    sync.ready = true; syncPersist();
+    syncPush(); // envoie ce qui a changé hors ligne
+    sync.be.listen(syncApply, e => setStatus('error', (e && (e.code || e.message)) || 'écoute interrompue'));
+    if (sync.status === 'connecting') setStatus('ok');
+    return true;
+  } catch (e) { sync.ready = false; sync.be = null; setStatus('error', 'connexion impossible (' + ((e && (e.code || e.message)) || 'réseau') + ')'); return false; }
+}
+function syncReset() { if (sync.be && sync.be.stop) sync.be.stop(); clearTimeout(sync.timer); sync = { code: '', status: 'off', msg: '', be: null, ready: false, shadow: {}, timer: null, first: {}, pending: 0 }; try { localStorage.removeItem(SYNC_KEY); } catch (e) { /* rien */ } setStatus('off'); }
+function syncCardHtml() {
+  if (!sync.code) return `<div class="card"><h2>Partage à plusieurs</h2>
+    <p>Partage listes, catalogue et tickets en temps réel avec ta famille, sans compte. Un téléphone crée le foyer et donne le code ; les autres le rejoignent avec ce code.</p>
+    <div class="row"><button class="pri" data-act="syncCreate">Créer le foyer</button><button class="sec" data-act="syncJoin">Rejoindre un foyer</button></div></div>`;
+  return `<div class="card"><h2>Partage à plusieurs</h2>
+    <p>Code du foyer : <b class="code">${esc(showCode(sync.code))}</b></p>
+    <p id="syncState">${esc(STATUS_TXT[sync.status] + (sync.msg ? ' : ' + sync.msg : ''))}</p>
+    <p class="hint">Le code donne accès à toutes les données du foyer : ne le partage qu'avec ta famille. Les images de tickets restent sur le téléphone qui les a ajoutées (Drive à venir).</p>
+    <div class="row"><button class="sec" data-act="syncCopy">Copier le code</button><button class="sec" data-act="syncRetry">Resynchroniser</button></div>
+    <div class="row"><button class="sec danger" data-act="syncLeave">Quitter le foyer</button></div></div>`;
 }
 
 /* ---------- Tickets de caisse : outils ---------- */
@@ -604,7 +789,7 @@ function viewData() {
       <div class="row"><button class="sec" data-act="storeAdd">＋ Ajouter un magasin</button></div></div>
     <div class="card"><h2>Catégories</h2><p>Communes à tous les magasins. L'ordre ici est l'ordre d'affichage. L'IA classe les produits dans cette liste : après un changement, recopie la consigne.</p>${cats}
       <div class="row"><button class="sec" data-act="catAdd">＋ Ajouter une catégorie</button></div></div>
-    <div class="card"><h2>Partage à plusieurs</h2><p>Pas encore activé : la synchronisation en temps réel sera branchée à l'étape suivante.</p></div>
+    ${syncCardHtml()}
     <div class="card"><h2>Zone sensible</h2><div class="row"><button class="sec danger" data-act="reset">Tout effacer</button></div></div>
     <p class="empty">${S.products.length} produits · ${S.history.length} achats archivés<br>Version de l'appli : v${APP_VERSION}</p>`;
 }
@@ -613,6 +798,30 @@ function viewData() {
 const ACT = {
   toggle(id) { const i = curList().items.find(x => x.id === id); if (!i) return; i.status = i.status === 'cart' ? 'todo' : 'cart'; save(); render(); },
   unavail(id) { const i = curList().items.find(x => x.id === id); if (!i) return; i.status = i.status === 'unavailable' ? 'todo' : 'unavailable'; save(); render(); },
+  async syncCreate() {
+    if (!confirm('Créer un foyer avec les données de cet appareil ? Un code te sera donné pour les autres téléphones.')) return;
+    sync.shadow = {}; const code = genCode();
+    if (await syncStart(code)) { toast('Foyer créé'); render(); } else { const m = sync.msg; syncReset(); toast('Échec : ' + m); render(); }
+  },
+  async syncJoin() {
+    const code = cleanCode(prompt('Code du foyer (ex. ABCDE-FGHJK) ?')); if (!code) return;
+    if (code.length < 10) { toast('Code trop court'); return; }
+    toast('Connexion…');
+    let be, docs;
+    try { be = makeBackend(code); await be.init(); docs = await be.fetchAll(); } catch (e) { toast('Foyer injoignable : ' + ((e && (e.code || e.message)) || 'réseau')); return; }
+    if (!SYNC_COLS.some(c => Object.keys(docs[c] || {}).length)) { toast('Aucun foyer avec ce code'); return; }
+    if (!confirm('Remplacer les données de cet appareil par celles du foyer ?')) return;
+    S = fresh(); S.lists = []; S.products = []; S.categories = [...DEFAULT_CATS];
+    sync.shadow = {};
+    SYNC_COLS.forEach(c => { sync.shadow[c] = {}; Object.keys(docs[c] || {}).forEach(id => { applyDoc(c, id, docs[c][id]); sync.shadow[c][id] = dh(docs[c][id]); }); });
+    S.lists.forEach(l => { delete l._ph; });
+    if (!S.lists.length) S.lists = fresh().lists;
+    S.currentList = S.lists[0].id; save();
+    if (await syncStart(code, be)) { toast('Foyer rejoint'); tab = 'lists'; render(); } else { toast('Échec : ' + sync.msg); render(); }
+  },
+  async syncCopy() { toast((await copyText(showCode(sync.code))) ? 'Code copié' : 'Copie impossible'); },
+  syncRetry() { sync.shadow = {}; sync.first = {}; if (sync.be && sync.ready) { syncPush(); toast('Envoi complet lancé'); } else { const c = sync.code; sync.code = ''; syncStart(c).then(() => render()); } },
+  syncLeave() { if (!confirm('Quitter le foyer ? Les données restent sur cet appareil mais ne sont plus partagées.')) return; syncReset(); render(); },
   qtyUp(id) { const i = curList().items.find(x => x.id === id); if (!i) return; i.qty++; save(); render(); },
   qtyDown(id) { const i = curList().items.find(x => x.id === id); if (!i || i.qty <= 1) return; i.qty--; save(); render(); },
   rmItem(id) {
@@ -695,7 +904,7 @@ const ACT = {
   },
   import() { $('#impFile').click(); },
   reset() {
-    if (!confirm('Tout effacer (listes, catalogue, historique) ? Pense à exporter avant.')) return;
+    if (!confirm(sync.code ? 'Tout effacer ? Le foyer est actif : tout sera aussi effacé chez les autres téléphones. Pense à exporter avant.' : 'Tout effacer (listes, catalogue, historique) ? Pense à exporter avant.')) return;
     S = fresh(); save(); render(); toast('Données effacées');
   },
 
@@ -909,7 +1118,7 @@ document.addEventListener('change', e => {
       try {
         const d = JSON.parse(r.result);
         if (!d || !Array.isArray(d.lists) || !Array.isArray(d.products)) throw new Error('format');
-        if (!confirm('Remplacer toutes les données actuelles par ce fichier ?')) return;
+        if (!confirm(sync.code ? 'Remplacer toutes les données actuelles par ce fichier ? Le changement sera aussi appliqué chez toute la famille.' : 'Remplacer toutes les données actuelles par ce fichier ?')) return;
         S = migrate(d); save(); render(); toast('Import terminé');
       } catch (err) { toast('Fichier invalide'); }
     };
@@ -921,6 +1130,11 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 if (window.addEventListener) window.addEventListener('focus', checkClipboardForTicket);
 
 render();
+{
+  const cfg = syncCfg();
+  if (cfg && cfg.code) { sync.shadow = cfg.shadow || {}; syncStart(cfg.code); }
+  if (window.addEventListener) window.addEventListener('online', () => { if (sync.status === 'error' && sync.code && !sync.ready) syncStart(sync.code); });
+}
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
   navigator.serviceWorker.register('sw.js').catch(() => { });
 }

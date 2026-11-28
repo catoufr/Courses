@@ -1,8 +1,16 @@
 # Appli Courses — État des lieux
 
-Mis à jour : 26/11/2026 — appli en v3.6
+Mis à jour : 26/11/2026 — appli en v4.0
 
 ## Terminé
+- **v4.0 — partage du foyer en temps réel (Firebase)** :
+  - Réglages → « Partage à plusieurs » : « Créer le foyer » (envoie les données de l'appareil, donne un code à 10 caractères) / « Rejoindre un foyer » (saisie du code, remplace les données de l'appareil par celles du foyer, après confirmation) / copier le code / resynchroniser / quitter
+  - synchronisés : listes et articles (cochage, quantités, notes), produits et catalogue, catégories, magasins, tickets (sans image), historique, correspondances de libellés ; non synchronisé : la liste affichée sur chaque téléphone
+  - un document par élément : seul ce qui change est envoyé ; modifications simultanées sur des éléments différents conservées ; sur le même élément, la dernière gagne
+  - hors ligne : les modifications restent sur l'appareil et partent au retour du réseau ; une suppression faite ailleurs pendant l'absence est reprise à la reconnexion
+  - voyant dans l'en-tête (vert synchronisé, orange envoi, rouge problème)
+  - règles de sécurité : voir `docs/firebase-regles.md` (à coller dans Firestore)
+  - testé : deux appareils simulés avec un faux serveur (création, jonction, temps réel, simultané, suppression, redémarrage, hors ligne, code inconnu, quitter). **Non testé avec le vrai Firebase** depuis l'environnement de développement : premier essai réel à faire sur téléphone.
 - **v3.6 — garanties** :
   - à l'import : case « 🛡 Sous garantie » + durée en mois (24 par défaut) sur chaque ligne
   - ticket déjà importé : touche-le dans Tickets, coche / décoche les lignes sous garantie et règle la durée
