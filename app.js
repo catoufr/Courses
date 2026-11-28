@@ -2,7 +2,7 @@
 /* Appli Courses — V1 (local, hors ligne). La synchronisation viendra se brancher dans save(). */
 
 const KEY = 'courses.v1';
-const APP_VERSION = '4.0';
+const APP_VERSION = '4.1';
 const DEFAULT_CATS = ['Fruits et légumes', 'Boucherie / volaille', 'Poissonnerie', 'Charcuterie / traiteur', 'Crèmerie / frais',
   'Boulangerie / viennoiserie', 'Épicerie salée', 'Épicerie sucrée', 'Surgelés', 'Boissons sans alcool', 'Alcools', 'Bébé / enfant',
   'Hygiène / beauté', 'Entretien / ménage', 'Maison / bazar', 'Bricolage / outillage', 'Textile', 'Animaux', 'Autre'];
@@ -99,6 +99,7 @@ let tab = 'lists';
 let catQuery = '';
 let catStoreF = '';   // filtre « enseigne » du catalogue (jusqu'au rechargement)
 let attachFor = null;
+let catsOpen = false;  // section Catégories des Réglages, repliée au chargement
 let suggOpen = false; // bloc Suggestions replié au chargement
 let stEdit = null;
 
@@ -787,8 +788,9 @@ function viewData() {
       <input type="file" id="impFile" accept="application/json,.json" hidden></div>
     <div class="card"><h2>Magasins</h2><p>Créés automatiquement à l'import des tickets. Le nom imprimé sur le ticket (ville, société) est mémorisé pour reconnaître le magasin. Les rayons de chaque magasin viendront plus tard.</p>${stores}
       <div class="row"><button class="sec" data-act="storeAdd">＋ Ajouter un magasin</button></div></div>
-    <div class="card"><h2>Catégories</h2><p>Communes à tous les magasins. L'ordre ici est l'ordre d'affichage. L'IA classe les produits dans cette liste : après un changement, recopie la consigne.</p>${cats}
-      <div class="row"><button class="sec" data-act="catAdd">＋ Ajouter une catégorie</button></div></div>
+    <div class="card"><button class="cath" data-act="toggleCats" aria-expanded="${catsOpen}"><span>${catsOpen ? '▾' : '▸'} Catégories</span><em>${S.categories.length}</em></button>
+      ${catsOpen ? `<p>Communes à tous les magasins. L'ordre ici est l'ordre d'affichage. L'IA classe les produits dans cette liste : après un changement, recopie la consigne.</p>${cats}
+      <div class="row"><button class="sec" data-act="catAdd">＋ Ajouter une catégorie</button></div>` : ''}</div>
     ${syncCardHtml()}
     <div class="card"><h2>Zone sensible</h2><div class="row"><button class="sec danger" data-act="reset">Tout effacer</button></div></div>
     <p class="empty">${S.products.length} produits · ${S.history.length} achats archivés<br>Version de l'appli : v${APP_VERSION}</p>`;
@@ -830,6 +832,7 @@ const ACT = {
     toast('Article retiré', () => { L.items.splice(Math.min(k, L.items.length), 0, it); save(); render(); });
   },
   undoToast() { const f = toastUndo; toastUndo = null; $('#toast').hidden = true; if (f) f(); },
+  toggleCats() { catsOpen = !catsOpen; render(); },
   toggleSugg() { suggOpen = !suggOpen; render(); },
   toggleCat(_, t) { const set = openCats[t.dataset.v]; const c = t.dataset.c; if (set.has(c)) set.delete(c); else set.add(c); render(); },
   expandAll(_, t) {

@@ -1,8 +1,9 @@
 # Appli Courses — État des lieux
 
-Mis à jour : 26/11/2026 — appli en v4.0
+Mis à jour : 26/11/2026 — appli en v4.1
 
 ## Terminé
+- **v4.1** : la section « Catégories » des Réglages est repliée au chargement (nombre affiché), à développer d'un toucher.
 - **v4.0 — partage du foyer en temps réel (Firebase)** :
   - Réglages → « Partage à plusieurs » : « Créer le foyer » (envoie les données de l'appareil, donne un code à 10 caractères) / « Rejoindre un foyer » (saisie du code, remplace les données de l'appareil par celles du foyer, après confirmation) / copier le code / resynchroniser / quitter
   - synchronisés : listes et articles (cochage, quantités, notes), produits et catalogue, catégories, magasins, tickets (sans image), historique, correspondances de libellés ; non synchronisé : la liste affichée sur chaque téléphone
