@@ -2,7 +2,7 @@
 /* Appli Courses — V1 (local, hors ligne). La synchronisation viendra se brancher dans save(). */
 
 const KEY = 'courses.v1';
-const APP_VERSION = '4.2';
+const APP_VERSION = '4.3';
 const DEFAULT_CATS = ['Fruits et légumes', 'Boucherie / volaille', 'Poissonnerie', 'Charcuterie / traiteur', 'Crèmerie / frais',
   'Boulangerie / viennoiserie', 'Épicerie salée', 'Épicerie sucrée', 'Surgelés', 'Boissons sans alcool', 'Alcools', 'Bébé / enfant',
   'Hygiène / beauté', 'Entretien / ménage', 'Maison / bazar', 'Bricolage / outillage', 'Textile', 'Animaux', 'Autre'];
@@ -366,7 +366,7 @@ function syncCardHtml() {
 /* ---------- Sauvegarde sur Google Drive (depuis un seul téléphone) ---------- */
 // Accès limité aux fichiers créés par l'appli (portée drive.file). Les images ne sont envoyées que depuis ce téléphone ;
 // les autres téléphones voient 📎 mais n'ouvrent pas l'image. Seul le propriétaire du Drive l'ouvre.
-const GOOGLE_CLIENT_ID = 'COLLER_ICI_ID_CLIENT.apps.googleusercontent.com';
+const GOOGLE_CLIENT_ID = '163280160875-e3ml082aeieji23312rj1cad07u87fcv.apps.googleusercontent.com'; // même client Google que les autres applis (origine catoufr.github.io)
 const DRIVE_KEY = 'courses.drive', DRIVE_FOLDER = 'Courses - sauvegarde';
 const driveCfg = () => { try { return JSON.parse(localStorage.getItem(DRIVE_KEY)) || {}; } catch (e) { return {}; } };
 const driveSave = c => { try { localStorage.setItem(DRIVE_KEY, JSON.stringify(c)); } catch (e) { /* plein */ } };

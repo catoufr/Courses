@@ -1,10 +1,11 @@
 # Appli Courses — État des lieux
 
-Mis à jour : 26/11/2026 — appli en v4.2
+Mis à jour : 26/11/2026 — appli en v4.3
 
 ## Terminé
+- **v4.3** : la sauvegarde Drive utilise le même client Google que les autres applis (même projet, mêmes origines `catoufr.github.io`, portée `drive.file` déjà déclarée) : plus aucune configuration Google à faire. Au premier lancement Google peut demander l'autorisation `drive.file`. Dossier créé : « Courses - sauvegarde ». ⚠ le premier envoi réel reste à tester sur téléphone.
 - **v4.2 — sauvegarde sur Drive** (depuis un seul téléphone, portée Google `drive.file` : l'appli n'accède qu'aux fichiers qu'elle crée) : Réglages → « Sauvegarder sur Drive » crée le dossier « Courses - sauvegarde », y envoie un fichier de données par jour (`courses-donnees-AAAA-MM-JJ.json`) et les images de tickets présentes sur ce téléphone (nom `date magasin total id`). Le ticket garde l'identifiant Drive (☁) : « Ouvrir / Imprimer » ouvre l'image locale, sinon le fichier Drive sur le téléphone du propriétaire. Les autres téléphones voient 📎 mais n'ouvrent pas l'image (décision : pas de partage d'images). « Tout renvoyer » ré-envoie toutes les images.
-  - ⚠ la connexion Google n'est active qu'une fois l'**ID client OAuth** collé dans `app.js` (constante `GOOGLE_CLIENT_ID`) ; testé avec un faux Google, pas avec le vrai.
+  - testé avec un faux Google, pas avec le vrai.
 - **v4.1** : la section « Catégories » des Réglages est repliée au chargement (nombre affiché), à développer d'un toucher.
 - **v4.0 — partage du foyer en temps réel (Firebase)** :
   - Réglages → « Partage à plusieurs » : « Créer le foyer » (envoie les données de l'appareil, donne un code à 10 caractères) / « Rejoindre un foyer » (saisie du code, remplace les données de l'appareil par celles du foyer, après confirmation) / copier le code / resynchroniser / quitter
@@ -78,7 +79,7 @@ Mis à jour : 26/11/2026 — appli en v4.2
 - Test de l'appli sur le téléphone (mise en ligne GitHub Pages à faire).
 
 ## À faire
-- Drive : coller l'ID client OAuth, premier essai réel (autorisation « application non vérifiée »).
+- Drive : premier essai réel sur téléphone.
 - Tester la v3.1 (plusieurs tickets) avec Gemini sur les vrais tickets et ajuster la consigne selon ce que l'IA renvoie ; tester Leclerc et Carrefour.
 - V1 (suite) : partage en temps réel (Firebase) — créer le projet gratuit, brancher la synchronisation dans save().
 - Mettre en ligne sur GitHub Pages et tester l'installation sur le téléphone.
